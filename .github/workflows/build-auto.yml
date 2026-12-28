@@ -211,11 +211,11 @@ jobs:
         '
       if: steps.detect.outputs.type == 'android'
     - name: Locate Gradle project
-      id: proj
+      id: proj_android
       run: "set -e\nif [ -f project_src/gradlew ] || [ -f project_src/settings.gradle ] || [ -f project_src/settings.gradle.kts ]; then\n  echo \"dir=project_src\" >> \"$GITHUB_OUTPUT\"\nelse\n  FOUND=$(find project_src -maxdepth 3 \\( -name settings.gradle -o -name settings.gradle.kts \\) -type f | head -1)\n  if [ -z \"$FOUND\" ]; then\n    echo \"::error::settings.gradle tidak ditemukan. ZIP ini bukan proyek Android native Gradle.\"\n    find project_src -maxdepth 2 | head -50\n    exit 1\n  fi\n  echo \"dir=$(dirname \"$FOUND\")\" >> \"$GITHUB_OUTPUT\"\nfi\n"
       if: steps.detect.outputs.type == 'android'
     - name: Build APK (Gradle)
-      working-directory: ${{ steps.proj.outputs.dir }}
+      working-directory: ${{ steps.proj_android.outputs.dir }}
       run: "set -euo pipefail\necho \"sdk.dir=$ANDROID_HOME\" > local.properties\nif [ -f gradlew ]; then\n  chmod +x gradlew\n  GRADLE=\"./gradlew\"\nelse\n  echo \"::error::gradlew tidak ada di proyek. Tambahkan Gradle wrapper ke source ZIP.\"\n  exit 1\nfi\nset +e\n$GRADLE assembleRelease --stacktrace > /tmp/gradle_build.log 2>&1\nBUILD_RC=$?\nset -e\ntail -100 /tmp/gradle_build.log || true\nAPK=$(find . -path \"*/outputs/apk/*\" -name \"*.apk\" -type f 2>/dev/null | head -1 || true)\nif [ -z \"$APK\" ]; then\n  echo \"[build] assembleRelease tidak menghasilkan APK (rc=$BUILD_RC), coba assembleDebug\"\n  set +e\n  $GRADLE assembleDebug --stacktrace > /tmp/gradle_build_debug.log 2>&1\n  BUILD_RC=$?\n  set -e\n  tail -100 /tmp/gradle_build_debug.log || true\n  APK=$(find . -path \"*/outputs/apk/*\" -name \"*.apk\" -type f 2>/dev/null | head -1 || true)\nfi\nif [ -z \"$APK\" ]; then\n  echo \"::error::Build selesai tapi tidak ada APK di outputs/apk. Lihat log Gradle di atas.\"\n  tail -250 /tmp/gradle_build.log || true\n  exit 1\nfi\ncp \"$APK\" \"$GITHUB_WORKSPACE/app-release.apk\"\nls -lh \"$GITHUB_WORKSPACE/app-release.apk\"\n"
       if: steps.detect.outputs.type == 'android'
     - name: Upload APK artifact
