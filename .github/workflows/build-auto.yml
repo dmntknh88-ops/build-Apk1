@@ -1,0 +1,227 @@
+# WEB2APK mode GitHub Langsung: panel TIDAK mengunduh ZIP.
+# Runner mengunduh ZIP dari Telegram (MTProto, s.d. 300MB), deteksi Flutter/Native, lalu build.
+name: Build APK Auto (GitHub Langsung)
+'on':
+  workflow_dispatch:
+    inputs:
+      jobId:
+        description: Job ID
+        required: true
+        type: string
+      userId:
+        description: User ID
+        required: true
+        type: string
+      payload:
+        description: JSON payload
+        required: true
+        type: string
+  repository_dispatch:
+    types:
+    - web2apk-build-auto
+    - web2apk-build
+env:
+  JAVA_VERSION: '17'
+  FLUTTER_VERSION: 3.32.8
+  ANDROID_API_LEVEL: '34'
+  ANDROID_BUILD_TOOLS: 34.0.0
+jobs:
+  build:
+    name: APK Auto Detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Parse payload
+      id: meta
+      env:
+        PAYLOAD_INPUT: ${{ inputs.payload }}
+        JOB_ID_INPUT: ${{ inputs.jobId }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_PATH: ${{ github.event_path }}
+      run: "set -e\npython3 - <<'PYEOF'\nimport json, os\nevent_name = os.environ.get(\"EVENT_NAME\", \"\")\nevent_path = os.environ.get(\"EVENT_PATH\", \"\")\np = {}\nif event_name == \"repository_dispatch\" and event_path and os.path.isfile(event_path):\n    ev = json.load(open(event_path, encoding=\"utf-8\"))\n    p = ev.get(\"client_payload\") or {}\nelse:\n    raw = os.environ.get(\"PAYLOAD_INPUT\") or \"\"\n    if raw:\n        try: p = json.loads(raw)\n        except Exception: p = {}\nif isinstance(p.get(\"payload\"), str):\n    try:\n        inner = json.loads(p[\"payload\"])\n        if isinstance(inner, dict):\n            merged = dict(inner); merged.update({k: v for k, v in p.items() if k != \"payload\"}); p = merged\n    except Exception:\n        pass\ndef g(*keys):\n    for k in keys:\n        v = p.get(k) if isinstance(p, dict) else None\n        if v is not None and str(v).strip() != \"\":\n            return str(v).strip()\n    return \"\"\nfor k in (\"tgBotToken\", \"tgApiHash\", \"downloadToken\"):\n    v = g(k)\n    if v:\n        print(\"::add-mask::\" + v)\nout = os.environ[\"GITHUB_OUTPUT\"]\nwith open(out, \"a\", encoding=\"utf-8\") as f:\n    f.write(\"job_id=\" + (g(\"jobId\", \"job_id\") or os.environ.get(\"JOB_ID_INPUT\", \"\")) + \"\\n\")\n    f.write(\"app_name=\" + (g(\"appName\", \"app_name\") or \"MyApp\") + \"\\n\")\n    f.write(\"build_type=\" + (g(\"buildType\", \"build_type\") or \"release\") + \"\\n\")\n    f.write(\"download_method=\" + (g(\"downloadMethod\", \"download_method\") or \"github\") + \"\\n\")\n    f.write(\"tg_file_size=\" + (g(\"tgFileSize\", \"fileSize\") or \"0\") + \"\\n\")\n    f.write(\"tg_chat_id=\" + g(\"tgChatId\", \"chatId\") + \"\\n\")\n    f.write(\"tg_message_id=\" + g(\"tgMessageId\", \"messageId\") + \"\\n\")\n    f.write(\"tg_username=\" + g(\"tgUsername\", \"username\") + \"\\n\")\nwith open(os.environ[\"GITHUB_ENV\"], \"a\", encoding=\"utf-8\") as f:\n    f.write(\"TG_FILE_ID=\" + g(\"tgFileId\", \"fileId\") + \"\\n\")\n    f.write(\"TG_PAYLOAD_BOT_TOKEN=\" + g(\"tgBotToken\") + \"\\n\")\n    f.write(\"TG_PAYLOAD_API_ID=\" + g(\"tgApiId\") + \"\\n\")\n    f.write(\"TG_PAYLOAD_API_HASH=\" + g(\"tgApiHash\") + \"\\n\")\nprint(\"payload ok job_id=\" + (g(\"jobId\") or os.environ.get(\"JOB_ID_INPUT\", \"\")) + \" mode=\" + (g(\"downloadMethod\") or \"github\"))\nPYEOF"
+    - name: Validate payload
+      env:
+        JOB_ID: ${{ steps.meta.outputs.job_id }}
+      run: "echo \"[validate] job_id=${JOB_ID:-<kosong>} mode=github-langsung (panel tidak unduh ZIP)\"\nif [ -z \"$TG_FILE_ID\" ] || [ -z \"$JOB_ID\" ]; then\n  echo \"::error::Payload mode GitHub Langsung kosong: tgFileId/jobId wajib ada.\"\n  exit 1\nfi"
+    - name: Setup Node (unduh Telegram di runner)
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+    - name: Download ZIP from Telegram (di runner GitHub)
+      env:
+        TG_BOT_TOKEN: ${{ secrets.WEB2APK_BOT_TOKEN }}
+        TG_API_ID: ${{ secrets.WEB2APK_TG_API_ID }}
+        TG_API_HASH: ${{ secrets.WEB2APK_TG_API_HASH }}
+        TG_FILE_SIZE: ${{ steps.meta.outputs.tg_file_size }}
+        TG_CHAT_ID: ${{ steps.meta.outputs.tg_chat_id }}
+        TG_MESSAGE_ID: ${{ steps.meta.outputs.tg_message_id }}
+        TG_USERNAME: ${{ steps.meta.outputs.tg_username }}
+        ZIP_OUT: project.zip
+      run: 'set -eu
+
+        export TG_BOT_TOKEN="${TG_BOT_TOKEN:-$TG_PAYLOAD_BOT_TOKEN}"
+
+        export TG_API_ID="${TG_API_ID:-$TG_PAYLOAD_API_ID}"
+
+        export TG_API_HASH="${TG_API_HASH:-$TG_PAYLOAD_API_HASH}"
+
+        echo "::add-mask::$TG_BOT_TOKEN"
+
+        echo "::add-mask::$TG_API_HASH"
+
+        mkdir -p /tmp/tgdl && cd /tmp/tgdl
+
+        npm init -y >/dev/null 2>&1
+
+        npm install --no-audit --no-fund telegram@2 big-integer@1 >/tmp/tgdl/npm.log 2>&1 || { tail -20 /tmp/tgdl/npm.log; exit 1; }
+
+        cd "$GITHUB_WORKSPACE"
+
+        TG_MODULES_DIR=/tmp/tgdl node .github/scripts/download-telegram-zip.js
+
+        ls -lh project.zip'
+    - name: Detect project type + extract
+      id: detect
+      run: "set -eu\nif [ ! -f project.zip ]; then echo \"::error::project.zip tidak ada setelah unduh di runner\"; exit 1; fi\nif ! head -c 4 project.zip | grep -q 'PK'; then echo \"::error::project.zip bukan ZIP valid\"; exit 1; fi\npython3 << 'PYEOF'\nimport zipfile, os, sys\nz = zipfile.ZipFile(\"project.zip\", \"r\")\nnames = [n.replace(\"\\\\\", \"/\") for n in z.namelist()]\ndef has(suffix):\n    return any(n == suffix or n.endswith(\"/\" + suffix) for n in names)\nflutter = has(\"pubspec.yaml\")\nnative = has(\"settings.gradle\") or has(\"settings.gradle.kts\") or has(\"gradlew\")\nif flutter:\n    t = \"flutter\"\nelif native:\n    t = \"android\"\nelse:\n    print(\"::error::ZIP tidak berisi project Flutter/Android valid (pubspec.yaml / settings.gradle / gradlew tidak ditemukan)\")\n    sys.exit(1)\nprint(\"[detect] type=\" + t + \" (dari isi ZIP, di runner)\")\nwith open(os.environ[\"GITHUB_OUTPUT\"], \"a\", encoding=\"utf-8\") as f:\n    f.write(\"type=\" + t + \"\\n\")\ndest = \"project_src\"\nos.makedirs(dest, exist_ok=True)\nok = skip = 0\nfor info in z.infolist():\n    name = info.filename\n    if not name or name.endswith(\"/\"):\n        try: os.makedirs(os.path.join(dest, name), exist_ok=True)\n        except Exception: pass\n        continue\n    try:\n        z.extract(info, dest); ok += 1\n    except Exception as e:\n        skip += 1\n        print(\"skip\", name, e)\nz.close()\nprint(f\"extracted={ok} skipped={skip}\")\nif ok < 3: sys.exit(1)\nPYEOF\nND=$(find project_src -mindepth 1 -maxdepth 1 -type d | wc -l)\nNF=$(find project_src -mindepth 1 -maxdepth 1 -type f | wc -l)\nif [ \"$ND\" -eq 1 ] && [ \"$NF\" -eq 0 ]; then\n  sub=$(find project_src -mindepth 1 -maxdepth 1 -type d | head -1)\n  shopt -s dotglob\n  mv \"$sub\"/* project_src/ 2>/dev/null || true\n  rmdir \"$sub\" 2>/dev/null || true\n  shopt -u dotglob\nfi\nls project_src | head -20"
+    - name: Setup Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: ${{ env.JAVA_VERSION }}
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Install Android SDK
+      run: 'set -euo pipefail
+
+        ANDROID_ROOT="$HOME/android-sdk"
+
+        mkdir -p "$ANDROID_ROOT/cmdline-tools"
+
+        cd /tmp
+
+        curl -fsSL -o cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+
+        unzip -q cmdtools.zip -d "$ANDROID_ROOT/cmdline-tools"
+
+        rm -rf "$ANDROID_ROOT/cmdline-tools/latest"
+
+        mv "$ANDROID_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_ROOT/cmdline-tools/latest"
+
+        echo "ANDROID_HOME=$ANDROID_ROOT" >> "$GITHUB_ENV"
+
+        echo "ANDROID_SDK_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+
+        echo "$ANDROID_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+        echo "$ANDROID_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+        export ANDROID_HOME="$ANDROID_ROOT"
+
+        export PATH="$ANDROID_ROOT/cmdline-tools/latest/bin:$PATH"
+
+        yes | sdkmanager --licenses >/dev/null || true
+
+        sdkmanager --install "platform-tools" "platforms;android-${{ env.ANDROID_API_LEVEL }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+
+        '
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Setup Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: 3.32.8
+        channel: stable
+        cache: true
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Locate project
+      id: proj
+      run: "set -e\nif [ -f project_src/pubspec.yaml ]; then\n  echo \"dir=project_src\" >> \"$GITHUB_OUTPUT\"\nelse\n  FOUND=$(find project_src -name pubspec.yaml -type f | head -1)\n  if [ -z \"$FOUND\" ]; then echo \"pubspec.yaml not found\"; exit 1; fi\n  echo \"dir=$(dirname \"$FOUND\")\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+      if: steps.detect.outputs.type == 'flutter'
+    - name: CI pubspec adjust (sdk + known conflict only)
+      working-directory: ${{ steps.proj.outputs.dir }}
+      run: "set -e\npython3 <<'PY'\nfrom pathlib import Path\nimport re\npub = Path(\"pubspec.yaml\")\ntext = pub.read_text(encoding=\"utf-8\", errors=\"ignore\")\n\n# 1) SDK only\nlines = text.splitlines(True)\nout, in_env, sdk_done = [], False, False\nfor line in lines:\n    if re.match(r\"^environment\\s*:\", line):\n        in_env, sdk_done = True, False\n        out.append(line)\n        continue\n    if in_env:\n        if re.match(r\"^[a-zA-Z_]\", line):\n            if not sdk_done:\n                out.append(\"  sdk: '>=3.0.0 <4.0.0'\\n\")\n                sdk_done = True\n            in_env = False\n            out.append(line)\n            continue\n        if re.match(r\"^\\s+sdk\\s*:\", line):\n            out.append(\"  sdk: '>=3.0.0 <4.0.0'\\n\")\n            sdk_done = True\n            continue\n        out.append(line)\n        continue\n    out.append(line)\nif in_env and not sdk_done:\n    out.append(\"  sdk: '>=3.0.0 <4.0.0'\\n\")\ntext = \"\".join(out)\n\n# 2) Hanya jika better_player_enhanced ada: pin 1.0.1 (colon tetap)\nif re.search(r\"^\\s*better_player_enhanced\\s*:\", text, re.M):\n    text = re.sub(\n        r\"^(\\s*better_player_enhanced\\s*:)\\s*.*$\",\n        r\"\\1 1.0.1\",\n        text,\n        flags=re.M,\n    )\n    print(\"pin better_player_enhanced: 1.0.1\")\n\n# 3) Overrides tetap: meta (Flutter 3.32) + collection\ntext = re.sub(\n    r\"\\ndependency_overrides:\\s*\\n(?:[ \\t]+[^\\n]*\\n)*\",\n    \"\\n\",\n    text,\n    count=1,\n)\ntext = text.rstrip() + \"\\n\\ndependency_overrides:\\n  meta: 1.16.0\\n  collection: 1.19.1\\n\"\npub.write_text(text, encoding=\"utf-8\")\nprint(\"ci_pubspec_ok\")\nPY\nrm -f pubspec.lock\nflutter --version\nflutter pub get\n"
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Stub record_linux (Linux runner only)
+      working-directory: ${{ steps.proj.outputs.dir }}
+      run: "set -e\npython3 <<'PY'\nfrom pathlib import Path\nimport re\nroot = Path(\"third_party/record_linux_stub\")\n(root / \"lib\").mkdir(parents=True, exist_ok=True)\n(root / \"pubspec.yaml\").write_text(\n    \"name: record_linux\\nversion: 1.0.0\\npublish_to: none\\n\"\n    \"environment:\\n  sdk: '>=3.0.0 <4.0.0'\\n\"\n    \"dependencies:\\n  flutter:\\n    sdk: flutter\\n  record_platform_interface: any\\n\",\n    encoding=\"utf-8\",\n)\n(root / \"lib\" / \"record_linux.dart\").write_text(\n    \"import 'dart:async';\\n\"\n    \"import 'package:record_platform_interface/record_platform_interface.dart';\\n\"\n    \"class RecordLinux extends RecordPlatform {\\n\"\n    \"  static void registerWith() { RecordPlatform.instance = RecordLinux(); }\\n\"\n    \"  @override\\n\"\n    \"  dynamic noSuchMethod(Invocation invocation) {\\n\"\n    \"    final name = invocation.memberName.toString();\\n\"\n    \"    if (name.contains('isSupported') || name.contains('hasPermission') ||\\n\"\n    \"        name.contains('isRecording') || name.contains('isPaused')) {\\n\"\n    \"      return Future<bool>.value(false);\\n\"\n    \"    }\\n\"\n    \"    if (name.contains('listInputDevices')) return Future.value(<dynamic>[]);\\n\"\n    \"    if (name.contains('onStateChanged') || name.contains('onAmplitudeChanged')) {\\n\"\n    \"      return const Stream.empty();\\n\"\n    \"    }\\n\"\n    \"    if (name.contains('stop')) return Future<String?>.value(null);\\n\"\n    \"    return Future<void>.value();\\n\"\n    \"  }\\n\"\n    \"}\\n\",\n    encoding=\"utf-8\",\n)\npub = Path(\"pubspec.yaml\")\ntxt = pub.read_text(encoding=\"utf-8\", errors=\"ignore\")\nif re.search(r\"^\\s*better_player_enhanced\\s*:\", txt, re.M):\n    txt = re.sub(\n        r\"^(\\s*better_player_enhanced\\s*:)\\s*.*$\",\n        r\"\\1 1.0.1\",\n        txt,\n        flags=re.M,\n    )\ntxt = re.sub(\n    r\"\\ndependency_overrides:\\s*\\n(?:[ \\t]+[^\\n]*\\n)*\",\n    \"\\n\",\n    txt,\n    count=1,\n)\ntxt = txt.rstrip() + (\n    \"\\n\\ndependency_overrides:\\n\"\n    \"  meta: 1.16.0\\n\"\n    \"  collection: 1.19.1\\n\"\n    \"  record_linux:\\n\"\n    \"    path: third_party/record_linux_stub\\n\"\n)\npub.write_text(txt, encoding=\"utf-8\")\nprint(\"record_linux stub + meta override\")\nPY\nrm -f pubspec.lock\nflutter pub get\n"
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Gradle 8.13 + minSdk 24
+      working-directory: ${{ steps.proj.outputs.dir }}
+      run: "set -e\nmkdir -p android/gradle/wrapper\nWP=\"android/gradle/wrapper/gradle-wrapper.properties\"\nif [ -f \"$WP\" ]; then\n  sed -i 's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.13-all.zip|' \"$WP\"\nelse\n  printf 'distributionBase=GRADLE_USER_HOME\\ndistributionPath=wrapper/dists\\nzipStoreBase=GRADLE_USER_HOME\\nzipStorePath=wrapper/dists\\ndistributionUrl=https\\\\://services.gradle.org/distributions/gradle-8.13-all.zip\\n' > \"$WP\"\nfi\n{\n  echo \"flutter.sdk=${FLUTTER_ROOT}\"\n  echo \"sdk.dir=${ANDROID_SDK_ROOT:-$ANDROID_HOME}\"\n} > android/local.properties\npython3 <<'PY'\nfrom pathlib import Path\nimport re\nMIN = 24\ndef patch(t):\n    t = re.sub(r\"minSdk\\s*=\\s*flutter\\.minSdkVersion\", f\"minSdk = {MIN}\", t)\n    t = re.sub(r\"minSdkVersion\\s+flutter\\.minSdkVersion\", f\"minSdkVersion {MIN}\", t)\n    t = re.sub(r\"minSdkVersion\\s*=\\s*flutter\\.minSdkVersion\", f\"minSdkVersion = {MIN}\", t)\n    t = re.sub(r\"minSdkVersion\\s+\\d+\", f\"minSdkVersion {MIN}\", t)\n    t = re.sub(r\"minSdk\\s*=\\s*\\d+\", f\"minSdk = {MIN}\", t)\n    return t\nfor f in list(Path(\"android\").rglob(\"*.gradle\")) + list(Path(\"android\").rglob(\"*.gradle.kts\")):\n    if \"build/\" in str(f):\n        continue\n    try:\n        o = f.read_text(encoding=\"utf-8\", errors=\"ignore\")\n    except Exception:\n        continue\n    n = patch(o)\n    if n != o:\n        f.write_text(n, encoding=\"utf-8\")\n        print(\"patched\", f)\nPY\n"
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Fix Jetifier / native libs (anti mergeReleaseNativeLibs)
+      working-directory: ${{ steps.proj.outputs.dir }}
+      run: "set -e\nmkdir -p android\n# Prefer AndroidX without rewriting Flutter engine jars\nif [ -f android/gradle.properties ]; then\n  grep -q 'android.useAndroidX' android/gradle.properties || echo 'android.useAndroidX=true' >> android/gradle.properties\n  if grep -q 'android.enableJetifier' android/gradle.properties; then\n    sed -i 's/android.enableJetifier=.*/android.enableJetifier=false/' android/gradle.properties\n  else\n    echo 'android.enableJetifier=false' >> android/gradle.properties\n  fi\nelse\n  printf 'org.gradle.jvmargs=-Xmx4g -XX:+HeapDumpOnOutOfMemoryError\\nandroid.useAndroidX=true\\nandroid.enableJetifier=false\\n' > android/gradle.properties\nfi\n# Extra safety: disable jetifier in gradle.properties root if any\npython3 - <<'PY'\nfrom pathlib import Path\nfor p in Path(\".\").rglob(\"gradle.properties\"):\n    t = p.read_text(encoding=\"utf-8\", errors=\"ignore\")\n    lines = []\n    seen_j = False\n    seen_x = False\n    for line in t.splitlines():\n        if line.strip().startswith(\"android.enableJetifier\"):\n            lines.append(\"android.enableJetifier=false\")\n            seen_j = True\n        elif line.strip().startswith(\"android.useAndroidX\"):\n            lines.append(\"android.useAndroidX=true\")\n            seen_x = True\n        else:\n            lines.append(line)\n    if not seen_x:\n        lines.append(\"android.useAndroidX=true\")\n    if not seen_j:\n        lines.append(\"android.enableJetifier=false\")\n    p.write_text(\"\\n\".join(lines) + \"\\n\", encoding=\"utf-8\")\n    print(\"gradle.properties fixed\", p)\nPY\necho \"----- android/gradle.properties -----\"\ncat android/gradle.properties || true\n"
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Build APK release
+      working-directory: ${{ steps.proj.outputs.dir }}
+      run: "set -e\nflutter pub get\nflutter precache --android || true\nset +e\nflutter build apk --release > /tmp/flutter_build.log 2>&1\nBUILD_RC=$?\nset -e\ntail -100 /tmp/flutter_build.log || true\nAPK=$(find build -name \"*.apk\" -type f 2>/dev/null | head -1 || true)\nif [ -z \"$APK\" ] || [ \"$BUILD_RC\" -ne 0 ]; then\n  echo \"BUILD FAILED rc=$BUILD_RC\"\n  tail -250 /tmp/flutter_build.log || true\n  exit 1\nfi\ncp \"$APK\" \"$GITHUB_WORKSPACE/app-release.apk\"\nls -lh \"$GITHUB_WORKSPACE/app-release.apk\"\n"
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Upload APK artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: apk-${{ steps.meta.outputs.job_id }}
+        path: app-release.apk
+        if-no-files-found: error
+        retention-days: 3
+      if: steps.detect.outputs.type == 'flutter'
+    - name: Setup Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: ${{ env.JAVA_VERSION }}
+      if: steps.detect.outputs.type == 'android'
+    - name: Install Android SDK
+      run: 'set -euo pipefail
+
+        ANDROID_ROOT="$HOME/android-sdk"
+
+        mkdir -p "$ANDROID_ROOT/cmdline-tools"
+
+        cd /tmp
+
+        curl -fsSL -o cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+
+        unzip -q cmdtools.zip -d "$ANDROID_ROOT/cmdline-tools"
+
+        rm -rf "$ANDROID_ROOT/cmdline-tools/latest"
+
+        mv "$ANDROID_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_ROOT/cmdline-tools/latest"
+
+        echo "ANDROID_HOME=$ANDROID_ROOT" >> "$GITHUB_ENV"
+
+        echo "ANDROID_SDK_ROOT=$ANDROID_ROOT" >> "$GITHUB_ENV"
+
+        echo "$ANDROID_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+        echo "$ANDROID_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+        export ANDROID_HOME="$ANDROID_ROOT"
+
+        export PATH="$ANDROID_ROOT/cmdline-tools/latest/bin:$PATH"
+
+        yes | sdkmanager --licenses >/dev/null || true
+
+        sdkmanager --install "platform-tools" "platforms;android-${{ env.ANDROID_API_LEVEL }}" "build-tools;${{ env.ANDROID_BUILD_TOOLS }}"
+
+        '
+      if: steps.detect.outputs.type == 'android'
+    - name: Locate Gradle project
+      id: proj
+      run: "set -e\nif [ -f project_src/gradlew ] || [ -f project_src/settings.gradle ] || [ -f project_src/settings.gradle.kts ]; then\n  echo \"dir=project_src\" >> \"$GITHUB_OUTPUT\"\nelse\n  FOUND=$(find project_src -maxdepth 3 \\( -name settings.gradle -o -name settings.gradle.kts \\) -type f | head -1)\n  if [ -z \"$FOUND\" ]; then\n    echo \"::error::settings.gradle tidak ditemukan. ZIP ini bukan proyek Android native Gradle.\"\n    find project_src -maxdepth 2 | head -50\n    exit 1\n  fi\n  echo \"dir=$(dirname \"$FOUND\")\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+      if: steps.detect.outputs.type == 'android'
+    - name: Build APK (Gradle)
+      working-directory: ${{ steps.proj.outputs.dir }}
+      run: "set -euo pipefail\necho \"sdk.dir=$ANDROID_HOME\" > local.properties\nif [ -f gradlew ]; then\n  chmod +x gradlew\n  GRADLE=\"./gradlew\"\nelse\n  echo \"::error::gradlew tidak ada di proyek. Tambahkan Gradle wrapper ke source ZIP.\"\n  exit 1\nfi\nset +e\n$GRADLE assembleRelease --stacktrace > /tmp/gradle_build.log 2>&1\nBUILD_RC=$?\nset -e\ntail -100 /tmp/gradle_build.log || true\nAPK=$(find . -path \"*/outputs/apk/*\" -name \"*.apk\" -type f 2>/dev/null | head -1 || true)\nif [ -z \"$APK\" ]; then\n  echo \"[build] assembleRelease tidak menghasilkan APK (rc=$BUILD_RC), coba assembleDebug\"\n  set +e\n  $GRADLE assembleDebug --stacktrace > /tmp/gradle_build_debug.log 2>&1\n  BUILD_RC=$?\n  set -e\n  tail -100 /tmp/gradle_build_debug.log || true\n  APK=$(find . -path \"*/outputs/apk/*\" -name \"*.apk\" -type f 2>/dev/null | head -1 || true)\nfi\nif [ -z \"$APK\" ]; then\n  echo \"::error::Build selesai tapi tidak ada APK di outputs/apk. Lihat log Gradle di atas.\"\n  tail -250 /tmp/gradle_build.log || true\n  exit 1\nfi\ncp \"$APK\" \"$GITHUB_WORKSPACE/app-release.apk\"\nls -lh \"$GITHUB_WORKSPACE/app-release.apk\"\n"
+      if: steps.detect.outputs.type == 'android'
+    - name: Upload APK artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: apk-${{ steps.meta.outputs.job_id }}
+        path: app-release.apk
+        if-no-files-found: error
+        retention-days: 3
+      if: steps.detect.outputs.type == 'android'
