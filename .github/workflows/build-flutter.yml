@@ -90,6 +90,19 @@ jobs:
           print("asset_id=", asset, "tag=", tag, "repo=", repo)
           PY
 
+      - name: Validate payload
+        env:
+          ASSET_ID: ${{ steps.meta.outputs.asset_id }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          INBOX: ${{ steps.meta.outputs.inbox_path }}
+          JOB_ID: ${{ steps.meta.outputs.job_id }}
+        run: |
+          echo "[validate] asset_id=${ASSET_ID:-<kosong>} release_tag=${RELEASE_TAG:-<kosong>} inbox=${INBOX:-<kosong>} job_id=${JOB_ID:-<kosong>}"
+          if [ -z "$ASSET_ID" ] && [ -z "$RELEASE_TAG" ] && [ -z "$INBOX" ] && [ -z "$JOB_ID" ]; then
+            echo "::error::Payload kosong: assetId/releaseTag/inboxPath/jobId semuanya tidak ada. Build dihentikan di awal. Periksa payload yang dikirim web2apk (workflow_dispatch inputs.payload atau repository_dispatch client_payload)."
+            exit 1
+          fi
+
       - name: Download ZIP
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -132,7 +145,14 @@ jobs:
               if [ "$sz" -gt 5000 ]; then download_ok=1; else rm -f project.zip; fi
             fi
           fi
+          if [ "$download_ok" -eq 0 ] && [ -f "$INBOX" ]; then
+            echo "[dl] fallback inbox lokal: $INBOX"
+            cp "$INBOX" project.zip
+            sz=$(stat -c%s project.zip 2>/dev/null || echo 0)
+            if [ "$sz" -gt 5000 ]; then download_ok=1; else rm -f project.zip; fi
+          fi
           if [ "$download_ok" -eq 0 ]; then
+            echo "::error::ZIP download failed: asset_id=${ASSET_ID:-<kosong>} release_tag=${RELEASE_TAG:-<kosong>} inbox=${INBOX}. Periksa apakah release asset project.zip ada dan payload benar."
             echo "FATAL ZIP download failed"
             exit 1
           fi
