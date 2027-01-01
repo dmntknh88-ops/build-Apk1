@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * download-telegram-zip.js — jalan DI DALAM runner GitHub Actions.
+ * download-telegram-zip.js — jalan DI JERO runner GitHub Actions.
  *
- * Mode "GitHub Langsung": panel TIDAK mengunduh ZIP sama sekali (tidak ada
- * GramJS di panel). Workflow ini yang mengunduh ZIP dari Telegram via
- * MTProto (login sebagai bot), chunked manual Api.upload.GetFile
- * (BUKAN iterDownload — menghindari crash fileSize.add), s.d. 300 MB.
+ * Modeu "GitHub Langsung": panel TEU ngundeur ZIP pisan (euweuh
+ * GramJS di panel). Workflow ieu anu ngundeur ZIP ti Telegram ngaliwatan
+ * MTProto (asup salaku bot), dipotong-potong sacara manual Api.upload.GetFile
+ * (LAIN iterDownload — nyingkahan ragragna fileSize.add), nepi ka 300 MB.
  *
- * Env wajib : TG_BOT_TOKEN, TG_API_ID, TG_API_HASH, TG_FILE_ID
- * Env opsional: TG_FILE_SIZE, TG_CHAT_ID, TG_MESSAGE_ID, TG_USERNAME,
- *               ZIP_OUT (default project.zip), TG_MODULES_DIR
- * Kredensial TIDAK pernah dicetak ke log.
+ * Env kudu    : TG_BOT_TOKEN, TG_API_ID, TG_API_HASH, TG_FILE_ID
+ * Env pilihan : TG_FILE_SIZE, TG_CHAT_ID, TG_MESSAGE_ID, TG_USERNAME,
+ *               ZIP_OUT (standar project.zip), TG_MODULES_DIR
+ * Kredensial MOAL pernah dicitak ka log.
  */
 'use strict';
 const fs = require('fs');
@@ -32,7 +32,7 @@ function loadTelegram() {
   return { telegram: require('telegram'), bigInt: require('big-integer') };
 }
 
-/** RLE-decode ala tdlib file_id: 0x00 diikuti count = count byte nol. */
+/** Dekode RLE gaya tdlib file_id: 0x00 dituturkeun ku count = count byte enol. */
 function rleDecode(buf) {
   const out = [];
   for (let i = 0; i < buf.length; i++) {
@@ -46,10 +46,10 @@ function rleDecode(buf) {
 }
 
 /**
- * Decode Bot API file_id dokumen -> { typeId, dcId, fileReference, id, accessHash }.
+ * Dekode file_id dokumén Bot API -> { typeId, dcId, fileReference, id, accessHash }.
  * Format tdlib: [type int32][dc int32][file_reference TL-string]
  *               [id int64][access_hash int64][subversion?][version]
- * id/accessHash dikembalikan sebagai string desimal (aman > 2^53).
+ * id/accessHash dibalikeun salaku string désimal (aman > 2^53).
  */
 function decodeFileId(fileId) {
   const raw = Buffer.from(String(fileId).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
@@ -61,7 +61,7 @@ function decodeFileId(fileId) {
   const dcId = data.readInt32LE(4);
   let off = 8;
   let fileReference = Buffer.alloc(0);
-  // TL-string: len<254 -> 1 byte len; len==254 -> 3 byte len LE. Padding ke kelipatan 4.
+  // TL-string: len<254 -> 1 byte len; len==254 -> 3 byte len LE. Panambahan ka kalipatan 4.
   const first = data[off];
   let refLen, headerLen;
   if (first === 254) { refLen = data.readUIntLE(off + 1, 3); headerLen = 4; }
@@ -157,7 +157,7 @@ async function main() {
 
   let downloaded = 0;
   let lastErr = null;
-  // Jalur 1: decode file_id -> InputDocumentFileLocation (tanpa perlu entity chat).
+  // Jalur 1: dekode file_id -> InputDocumentFileLocation (teu kudu éntitas obrolan).
   try {
     const doc = decodeFileId(fileId);
     console.log('[runner-dl] file_id ter-decode type=' + doc.typeId + ' dc=' + doc.dcId);
@@ -172,7 +172,7 @@ async function main() {
     lastErr = e;
     console.warn('[runner-dl] jalur file_id gagal:', e.message, '— coba jalur pesan chat');
   }
-  // Jalur 2 (fallback): cari pesan di dialog/chat lalu unduh dokumennya.
+  // Jalur 2 (fallback): néangan pesen di dialog/obrolan tuluy undeur dokuménna.
   if (!downloaded) {
     const chatId = process.env.TG_CHAT_ID || '';
     const messageId = Number(process.env.TG_MESSAGE_ID || 0);
@@ -208,7 +208,7 @@ async function main() {
 }
 
 function require2(telegram, _sub) {
-  // StringSession diekspor dari 'telegram/sessions'; resolve dari lokasi paket yang sama.
+  // StringSession diékspor ti 'telegram/sessions'; dipilari tina lokasi pakét anu sarua.
   const dirs = [process.env.TG_MODULES_DIR, '/tmp/tgdl', process.cwd()].filter(Boolean);
   for (const d of dirs) {
     try { return createRequire(path.join(d, 'package.json'))('telegram/sessions'); } catch (_) {}
