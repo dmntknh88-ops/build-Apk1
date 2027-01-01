@@ -226,6 +226,16 @@ jobs:
             echo "dir=$(dirname "$FOUND")" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Cache Gradle (plugin/dependencies)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('project_src/**/*.gradle*', 'project_src/**/gradle-wrapper.properties', 'project_src/**/libs.versions.toml') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Build APK (Gradle)
         working-directory: ${{ steps.proj.outputs.dir }}
         run: |
@@ -238,18 +248,47 @@ jobs:
             echo "::error::gradlew tidak ada di proyek. Tambahkan Gradle wrapper ke source ZIP."
             exit 1
           fi
-          set +e
-          $GRADLE assembleRelease --stacktrace > /tmp/gradle_build.log 2>&1
-          BUILD_RC=$?
-          set -e
+          # WEB2APK_GRADLE_RETRY_BEGIN
+          # Retry HUSUS kagagalan network/resolve plugin Gradle (sanés error compile):
+          # maks 4 percobaan, jeda 20/40/80 detik. Error séjén langsung gagal sapertos biasa.
+          # (Retry bawaan Flutter ngan ~100ms, henteu cekap nalika network runner oyag.)
+          WEB2APK_NET_RE='Error resolving plugin|Could not resolve|Gradle threw an error while downloading|Could not GET|Could not download|Read timed out|Connection reset|Connection timed out|UnknownHostException'
+          run_with_gradle_retry() {
+            local log_file="$1"; shift
+            local delays=(${WEB2APK_GRADLE_RETRY_DELAYS:-20 40 80})
+            local attempt=1 rc=0
+            while true; do
+              set +e
+              "$@" > "$log_file" 2>&1
+              rc=$?
+              set -e
+              if [ "$rc" -eq 0 ]; then return 0; fi
+              if [ "$attempt" -ge 4 ]; then return "$rc"; fi
+              if ! grep -Eiq "$WEB2APK_NET_RE" "$log_file"; then return "$rc"; fi
+              echo "[gradle-retry] percobaan $attempt gagal karena network/resolve plugin; tunggu ${delays[$((attempt-1))]}s lalu coba lagi ($((attempt+1))/4)..."
+              grep -Ei "$WEB2APK_NET_RE" "$log_file" | head -3 || true
+              sleep "${delays[$((attempt-1))]}"
+              attempt=$((attempt+1))
+            done
+          }
+          # WEB2APK_GRADLE_RETRY_END
+          # Pre-warm: resolve plugin/dependencies Gradle heula (kalayan retry network)
+          # supados kagagalan unduh plugin kanyahoan & ka-retry sateuacan build pinuh.
+          echo "[gradle-prewarm] resolve plugin Gradle lebih dulu..."
+          touch gradle.properties
+          for kv in "systemProp.org.gradle.internal.repository.max.retries=5" "systemProp.org.gradle.internal.repository.initial.backoff=10000" "systemProp.http.connectionTimeout=60000" "systemProp.http.socketTimeout=120000" "systemProp.https.connectionTimeout=60000" "systemProp.https.socketTimeout=120000"; do
+            grep -q "^${kv%%=*}=" gradle.properties || echo "$kv" >> gradle.properties
+          done
+          run_with_gradle_retry /tmp/gradle_prewarm.log $GRADLE help --stacktrace || echo "[gradle-prewarm] pre-warm belum bersih; lanjut build (build tetap punya retry network)"
+          tail -20 /tmp/gradle_prewarm.log || true
+          BUILD_RC=0
+          run_with_gradle_retry /tmp/gradle_build.log $GRADLE assembleRelease --stacktrace || BUILD_RC=$?
           tail -100 /tmp/gradle_build.log || true
           APK=$(find . -path "*/outputs/apk/*" -name "*.apk" -type f 2>/dev/null | head -1 || true)
           if [ -z "$APK" ]; then
             echo "[build] assembleRelease tidak menghasilkan APK (rc=$BUILD_RC), coba assembleDebug"
-            set +e
-            $GRADLE assembleDebug --stacktrace > /tmp/gradle_build_debug.log 2>&1
-            BUILD_RC=$?
-            set -e
+            BUILD_RC=0
+            run_with_gradle_retry /tmp/gradle_build_debug.log $GRADLE assembleDebug --stacktrace || BUILD_RC=$?
             tail -100 /tmp/gradle_build_debug.log || true
             APK=$(find . -path "*/outputs/apk/*" -name "*.apk" -type f 2>/dev/null | head -1 || true)
           fi
